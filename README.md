@@ -3,6 +3,10 @@
 A REST API for shortening URLs and tracking how often each short link is used.
 Built with **Python, FastAPI, and PostgreSQL** (SQLAlchemy 2.0).
 
+## AI Disclosure
+The initial code for this project (API, rate limiter, analytics, web interface, and tests) was generated with Claude, an AI assistant made by Anthropic.
+I specified the project requirements, then ran, tested, and debugged the result locally.
+
 
 
 
