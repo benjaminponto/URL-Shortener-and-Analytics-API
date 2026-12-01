@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>URL Shortener</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1c2230; --muted:#6b7385; --accent:#2f6fed; --border:#e3e6ec; --danger:#c93c3c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border:1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+  h2 { margin: 0 0 14px; font-size: 17px; }
+  label { display:block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  input { width:100%; padding: 10px 12px; border:1px solid var(--border); border-radius: 8px; font-size: 15px; }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .row { display:flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+  .grow { flex: 1 1 280px; } .small { flex: 0 1 200px; }
+  button { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--border); background: #fff; cursor: pointer; font-size: 14px; }
+  button.primary { background: var(--accent); color:#fff; border-color: var(--accent); font-weight: 600; }
+  button.danger { color: var(--danger); }
+  button:hover { filter: brightness(0.96); }
+  .msg { margin-top: 12px; font-size: 14px; }
+  .error { color: var(--danger); }
+  .result { display:flex; gap:10px; align-items:center; background:#eef3ff; border-radius:8px; padding: 10px 12px; margin-top: 14px; }
+  .result a { font-weight: 600; color: var(--accent); word-break: break-all; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align:left; color: var(--muted); font-weight: 500; padding: 8px; border-bottom:1px solid var(--border); }
+  td { padding: 10px 8px; border-bottom:1px solid var(--border); vertical-align: middle; }
+  td.target { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  td.actions { white-space: nowrap; text-align:right; }
+  td.actions button { padding: 5px 10px; font-size: 13px; }
+  .head { display:flex; justify-content: space-between; align-items:center; margin-bottom: 8px; }
+  .head h2 { margin: 0; }
+  .empty { color: var(--muted); padding: 12px 0; }
+  .big { font-size: 34px; font-weight: 700; }
+  .bar-row { display:flex; align-items:center; gap:10px; font-size: 13px; margin: 4px 0; }
+  .bar-row .lbl { width: 90px; color: var(--muted); }
+  .bar { height: 14px; background: var(--accent); border-radius: 4px; min-width: 3px; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 640px) { .cols { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>URL Shortener</h1>
+  <p class="sub">Paste a long link, get a short one, and see how many times it gets clicked.</p>
+
+  <section class="card">
+    <h2>Shorten a link</h2>
+    <div class="row">
+      <div class="grow"><label for="target">Long URL</label>
+        <input id="target" type="text" placeholder="https://example.com/some/very/long/page"></div>
+      <div class="small"><label for="custom">Custom alias (optional)</label>
+        <input id="custom" type="text" placeholder="my-link"></div>
+      <button class="primary" id="go">Shorten</button>
+    </div>
+    <div id="formMsg" class="msg"></div>
+    <div id="result" class="result" hidden>
+      <span>Your short link:</span> <a id="resultLink" target="_blank" rel="noopener"></a>
+      <button id="copy">Copy</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Your links</h2><button id="refresh">Refresh</button></div>
+    <div id="listWrap"></div>
+  </section>
+
+  <section class="card" id="statsCard" hidden>
+    <div class="head"><h2 id="statsTitle">Stats</h2><button id="closeStats">Close</button></div>
+    <div class="cols">
+      <div><label>Total clicks</label><div class="big" id="statsTotal">0</div></div>
+      <div></div>
+      <div><label>Clicks per day (last 30 days)</label><div id="statsDays"></div></div>
+      <div><label>Top referrers</label><div id="statsRefs"></div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let currentStatsCode = null;
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  if (res.status === 429) throw new Error("Slow down: rate limit hit. Try again in a moment.");
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    let detail = data.detail;
+    if (Array.isArray(detail)) detail = "Please enter a valid URL starting with http:// or https://";
+    throw new Error(detail || "Something went wrong");
+  }
+  return data;
+}
+
+function setMsg(text, isError) {
+  $("formMsg").textContent = text || "";
+  $("formMsg").className = "msg" + (isError ? " error" : "");
+}
+
+async function shorten() {
+  setMsg("");
+  $("result").hidden = true;
+  let target = $("target").value.trim();
+  if (target && !/^https?:\/\//i.test(target)) target = "https://" + target;
+  if (!target) return setMsg("Enter a URL first.", true);
+  const body = { target_url: target };
+  const custom = $("custom").value.trim();
+  if (custom) body.custom_code = custom;
+  try {
+    const u = await api("/api/urls", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("resultLink").textContent = u.short_url;
+    $("resultLink").href = u.short_url;
+    $("result").hidden = false;
+    $("target").value = ""; $("custom").value = "";
+    loadList();
+  } catch (e) { setMsg(e.message, true); }
+}
+
+async function loadList() {
+  const wrap = $("listWrap");
+  try {
+    const rows = await api("/api/urls?limit=20");
+    if (!rows.length) { wrap.innerHTML = '<div class="empty">No links yet. Shorten one above.</div>'; return; }
+    const table = document.createElement("table");
+    table.innerHTML = "<thead><tr><th>Short link</th><th>Destination</th><th>Clicks</th><th></th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    for (const u of rows) {
+      const tr = document.createElement("tr");
+      const a = document.createElement("a"); a.href = u.short_url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "/" + u.code;
+      const td1 = document.createElement("td"); td1.appendChild(a);
+      const td2 = document.createElement("td"); td2.className = "target"; td2.textContent = u.target_url; td2.title = u.target_url;
+      const td3 = document.createElement("td"); td3.textContent = u.total_clicks;
+      const td4 = document.createElement("td"); td4.className = "actions";
+      const sb = document.createElement("button"); sb.textContent = "Stats"; sb.onclick = () => showStats(u.code);
+      const db = document.createElement("button"); db.textContent = "Delete"; db.className = "danger"; db.onclick = () => del(u.code);
+      td4.append(sb, " ", db);
+      tr.append(td1, td2, td3, td4); tbody.appendChild(tr);
+    }
+    table.appendChild(tbody); wrap.replaceChildren(table);
+  } catch (e) { wrap.textContent = e.message; }
+}
+
+function bars(container, items, labelFn, valueFn) {
+  container.replaceChildren();
+  if (!items.length) { container.textContent = "No data yet"; return; }
+  const max = Math.max(...items.map(valueFn));
+  for (const it of items) {
+    const row = document.createElement("div"); row.className = "bar-row";
+    const l = document.createElement("span"); l.className = "lbl"; l.textContent = labelFn(it);
+    const b = document.createElement("div"); b.className = "bar"; b.style.width = Math.max(3, 160 * valueFn(it) / max) + "px";
+    const n = document.createElement("span"); n.textContent = valueFn(it);
+    row.append(l, b, n); container.appendChild(row);
+  }
+}
+
+async function showStats(code) {
+  try {
+    const s = await api("/api/urls/" + encodeURIComponent(code) + "/stats");
+    currentStatsCode = code;
+    $("statsTitle").textContent = "Stats for /" + code;
+    $("statsTotal").textContent = s.total_clicks;
+    bars($("statsDays"), s.clicks_by_day, d => d.date, d => d.clicks);
+    bars($("statsRefs"), s.top_referrers, r => r.referrer.replace(/^https?:\/\//, "").slice(0, 14), r => r.clicks);
+    $("statsCard").hidden = false;
+    $("statsCard").scrollIntoView({ behavior: "smooth" });
+  } catch (e) { alert(e.message); }
+}
+
+async function del(code) {
+  if (!confirm("Delete /" + code + " and its click history?")) return;
+  try {
+    await api("/api/urls/" + encodeURIComponent(code), { method: "DELETE" });
+    if (currentStatsCode === code) $("statsCard").hidden = true;
+    loadList();
+  } catch (e) { alert(e.message); }
+}
+
+$("go").onclick = shorten;
+$("target").addEventListener("keydown", e => { if (e.key === "Enter") shorten(); });
+$("custom").addEventListener("keydown", e => { if (e.key === "Enter") shorten(); });
+$("copy").onclick = async () => { await navigator.clipboard.writeText($("resultLink").href); $("copy").textContent = "Copied!"; setTimeout(() => $("copy").textContent = "Copy", 1500); };
+$("refresh").onclick = () => { loadList(); if (currentStatsCode && !$("statsCard").hidden) showStats(currentStatsCode); };
+$("closeStats").onclick = () => { $("statsCard").hidden = true; currentStatsCode = null; };
+loadList();
+</script>
+</body>
+</html>
