@@ -3,6 +3,14 @@
 A REST API for shortening URLs and tracking how often each short link is used.
 Built with **Python, FastAPI, and PostgreSQL** (SQLAlchemy 2.0).
 
+
+
+
+
+
+<img width="984" height="574" alt="example" src="https://github.com/user-attachments/assets/b9a8e9f9-8c5f-4677-a662-b3a8371d1a97" />
+
+
 ## Features
 
 - **URL shortening**: random 7-character base62 codes, or a custom alias
